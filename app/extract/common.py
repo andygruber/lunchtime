@@ -28,6 +28,7 @@ class Context:
     fetch_date: dt.date
     label: str | None = None  # link text on the index page
     url: str | None = None
+    last_seen: dt.date | None = None  # last import that still found the document online (default: fetch_date)
 
 
 def clean_lines(texts: list[str], rule: CommonRule) -> list[str]:
@@ -124,22 +125,42 @@ def weekly_items(text: str, rule: CommonRule) -> list[Item]:
     return items
 
 
-def resolve_week(doc_text: str, rule: CommonRule, ctx: Context) -> tuple[dt.date, dt.date]:
-    """Dates come from the PDF content; link label and file name are only fallbacks."""
+def resolve_week(doc_text: str, rule: CommonRule, ctx: Context,
+                 ex: Extraction | None = None) -> tuple[dt.date, dt.date]:
+    """Dates come from the PDF content; link label and file name are only fallbacks. With `undated: fetch_week`
+    a document without any date is valid while it is online (`ex` is marked as undated)."""
     week = find_week(doc_text, ctx.fetch_date, rule.date_range)
     if not week and ctx.label:
         week = find_week(ctx.label, ctx.fetch_date)
     if not week and ctx.url:
         week = find_week(unquote(urlparse(ctx.url).path.rsplit("/", 1)[-1]), ctx.fetch_date)
+    if not week and rule.undated == "fetch_week":
+        if ex is not None:
+            ex.undated = True
+        return fetch_week(ctx)
     if not week:
         raise ExtractionError("no date range found in document, link label or file name")
     return week
+
+
+def fetch_week(ctx: Context) -> tuple[dt.date, dt.date]:
+    """From the day an undated document was first seen to the Friday of the week it was last seen; on a weekend
+    it counts for the coming week (a new weekly card is usually put online on Saturday or Sunday)."""
+
+    def workday(d: dt.date) -> dt.date:
+        return d + dt.timedelta(days=7 - d.weekday()) if d.weekday() >= 5 else d
+
+    start = workday(ctx.fetch_date)
+    end = workday(max(ctx.last_seen or ctx.fetch_date, ctx.fetch_date))
+    return start, end + dt.timedelta(days=4 - end.weekday())
 
 
 def validate(ex: Extraction, rule: CommonRule, ctx: Context) -> Extraction:
     v = rule.validate_
     if not ex.valid_from:
         raise ExtractionError("no date range")
+    if not ex.days and not ex.weekly_items:
+        raise ExtractionError("no dishes found")
     distance = abs((ex.valid_from - ctx.fetch_date).days)
     if distance > v.max_days_from_fetch:
         raise StaleDocument(

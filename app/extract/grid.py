@@ -18,7 +18,7 @@ from .common import Context, build_item, clean_lines, resolve_week, validate, we
 from .model import Extraction, ExtractionError
 from .pdf import Page, PdfDoc, Word, group_lines, joined_with_spans, words_in_span
 from .rules import GridRule
-from .text import is_allergen_token, is_noise, match_weekday
+from .text import dedupe, is_allergen_token, is_noise, match_weekday
 
 
 @dataclass
@@ -32,9 +32,10 @@ class _Band:
 
 def parse_grid(doc: PdfDoc, rule: GridRule, ctx: Context) -> Extraction:
     ex = Extraction()
-    week = resolve_week(doc.text, rule, ctx)
+    week = resolve_week(doc.text, rule, ctx, ex)
     ex.valid_from, ex.valid_to = week
     mon = week[0] - dt.timedelta(days=week[0].weekday())
+    skip = re.compile(rule.skip_categories) if rule.skip_categories else None
     found_any = False
     for page in doc.pages:
         try:
@@ -45,8 +46,12 @@ def parse_grid(doc: PdfDoc, rule: GridRule, ctx: Context) -> Extraction:
             continue
         found_any = True
         for (weekday, category), lines in cells:
+            if skip and category and skip.search(category):
+                # dropped here, not only in postprocess: a dinner entry ("FREI") must not reopen a day
+                # whose lunch cells say "Geschlossen"
+                continue
             day = ex.day(mon + dt.timedelta(days=weekday))
-            whole = " ".join(clean_lines(lines, rule))
+            whole = " ".join(dedupe(clean_lines(lines, rule)))  # "Feiertag" in the soup and main line
             if whole and re.search(rule.closed, whole):
                 day.closed = day.closed or whole
                 continue
@@ -77,6 +82,8 @@ def parse_grid(doc: PdfDoc, rule: GridRule, ctx: Context) -> Extraction:
         if day.items:
             day.closed = None  # partially closed (e.g. only dinner) is still open
     ex.days = {d: m for d, m in ex.days.items() if m.items or m.closed}
+    if ex.days:  # a Saturday column beyond a Monday–Friday date range
+        ex.valid_to = max(ex.valid_to, *ex.days)
     return validate(ex, rule, ctx)
 
 

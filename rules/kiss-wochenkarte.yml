@@ -1,0 +1,14 @@
+# Gasthaus Kiss "WOCHENKARTE": a picture without any date, dishes valid all week, each ending with its
+# "A/C/G/L € 18,20" line. Valid from the day it is first seen until it is replaced (undated: fetch_week).
+# OCR reads the underlined heading as "MWOCH ENKARTE" at best, so the letters may be split up.
+id: kiss-wochenkarte
+type: sections
+undated: fetch_week
+weekly_heading: '(?i)w\W*o\W*c\W*h\W*e\W*n\W*k\W*a\W*r\W*t\W*e'
+default_category: Wochenkarte
+item_split: end
+item_end: '€\s*\d'
+price: '[£%]?\s*€\s*(\d{1,3}\s?[,.]\s?\d{2})'  # OCR: "A/G/L £€6,40"
+min_letters: 3
+validate:
+  min_days: 0

@@ -82,6 +82,34 @@ def test_eisenstadt_mensa_buffet_and_saturday(store):
     assert "Lachscurry mit Wokgemüse und Duftreis" in names(ex, "2026-11-03")
 
 
+def test_eisenstadt_mensa_sideways_text(store):
+    # KW50 (holiday week): landscape table rotated onto a portrait page, header date "07.11.2026 bis 11.12.2026"
+    ex = run(store, "ghk-burgenland/eisenstadt-mensa", "weekly", "ghk_Menueplan_Mensa_KW50_quer.pdf")
+    assert (ex.valid_from, ex.valid_to) == (dt.date(2026, 12, 7), dt.date(2026, 12, 12))  # KW50 wins, Saturday
+    assert ex.days[dt.date(2026, 12, 8)].closed == "Feiertag"
+    assert names(ex, "2026-12-09") == [
+        "Klare Gemüsesuppe mit Kräuterfrittaten\nKrautfleckerl mit veganem Kräuterdip",
+        "Paprikahuhn mit Spätzle und Sauerrahm",
+        "Gebackene Hühnerschnitzel mit Reis",
+    ]
+    assert [i.category for i in ex.days[dt.date(2026, 12, 12)].items] == [
+        "Menü Vegetarisch", "Menü Traditionell", "Menü Wochenteller"]
+
+
+def test_kaiserallee_closed_monday_with_dinner(store):
+    # Monday's lunch cells say "Geschlossen", the (skipped) dinner cell "FREI": the day is closed
+    ex = run(store, "ghk-burgenland/eisenstadt-kaiserallee", "weekly", "ghk_Menueplan_Kaiserallee_KW50.pdf")
+    assert ex.days[dt.date(2026, 12, 7)].closed == "Geschlossen"
+    assert ex.days[dt.date(2026, 12, 8)].closed == "Feiertag"  # once, though soup and main line both say it
+    assert len(names(ex, "2026-12-09")) == 2
+
+
+def test_stoob_holiday_name(store):
+    ex = run(store, "ghk-burgenland/stoob", "weekly", "ghk_Menueplan_Stoob_KW50.pdf")
+    assert ex.days[dt.date(2026, 12, 8)].closed == "Mariä Empfängnis"
+    assert not ex.days[dt.date(2026, 12, 8)].items
+
+
 def test_stoob_stale_document_rejected(store):
     with pytest.raises(StaleDocument):
         run(store, "ghk-burgenland/stoob", "weekly", "ghk_Menueplan_KW_44.pdf")
@@ -172,6 +200,13 @@ def test_franks(store):
     mon = ex.days[dt.date(2026, 11, 2)].items
     assert [(i.category, i.price_cents) for i in mon] == [("Suppe", None), ("Menü 1", 1290), ("Menü 2", 1190)]
     assert {i.name for i in ex.weekly_items} == {"Grüner Salat", "Gemischter Salat"}
+
+
+def test_franks_weekday_beats_wrong_date(store):
+    ex = run(store, "ghk-burgenland/franks", "weekly", "ghk_franks_kw50.pdf")  # "Freitag, 11.11." in KW50
+    assert (ex.valid_from, ex.valid_to) == (dt.date(2026, 12, 7), dt.date(2026, 12, 11))
+    assert ex.days[dt.date(2026, 12, 8)].closed == "Feiertag"
+    assert names(ex, "2026-12-11")[0] == "Kartoffel-Lauch Cremesuppe"
 
 
 def test_timeout(store):
