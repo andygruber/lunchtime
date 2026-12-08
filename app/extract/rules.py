@@ -17,7 +17,14 @@ DEFAULT_IGNORE = [
     r"(?i)codex",
 ]
 DEFAULT_END_MARKERS = r"(?i)änderungen vorbehalten|allergeninformation|guten appetit|die ganze woche"
-DEFAULT_CLOSED = r"(?i)\b(ruhetag|schulfrei|geschlossen|feiertag|betriebsurlaub|closed)\b"
+DEFAULT_CLOSED = (
+    r"(?i)\b(ruhetag|schulfrei|geschlossen|feiertag|betriebsurlaub|closed)\b"
+    # an Austrian public holiday as the only text of a cell/day ("Mariä Empfängnis"); within a sentence
+    # ("Maria Empfängnis – wählen Sie aus unserer Speisekarte") the restaurant may well be open
+    r"|^\W*(?:neujahr|heilige\s+drei\s+könige|ostermontag|staatsfeiertag|christi\s+himmelfahrt|pfingstmontag"
+    r"|fronleichnam|mari[äa]\s+himmelfahrt|nationalfeiertag|allerheiligen|mari[äa]\s+empfängnis"
+    r"|christtag|stefanitag)\W*$"
+)
 DEFAULT_SPECIAL = r"(?i)(?<!vom )\bbuffet\b"
 
 
@@ -94,6 +101,11 @@ class CommonRule(_Base):
     tags: list[TagMarker] = Field(default_factory=list)
     week_split: str | None = Field(
         None, description="Regex for a line starting a new week, for pages listing several weeks"
+    )
+    undated: Literal["error", "fetch_week"] = Field(
+        "error",
+        description="A document without any date (e.g. a 'Wochenkarte' picture): error, or fetch_week = valid from "
+        "the day it was first seen through the week it was last seen online",
     )
     min_letters: int = Field(0, description="Drop lines with fewer letters (OCR debris); allergen codes are kept")
     weekend: bool = Field(True, description="Keep Saturday/Sunday entries")

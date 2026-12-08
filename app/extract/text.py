@@ -121,22 +121,33 @@ def find_week(text: str, ref: dt.date, pattern: str | None = None) -> tuple[dt.d
             if (b - a).days < 4:  # consecutive day headings: extend to the last date of that week
                 b = max(d for d in dates if 0 <= (d - a).days <= 6)
             return a, b
+    kw = _kw_monday(text, ref)
     if dates:
+        if kw and monday(dates[0]) != kw:
+            # "07.11.2026 bis 11.12.2026 … KW50": a typo in one date; the KW and the other date agree
+            inside = [d for d in dates if monday(d) == kw]
+            if inside:
+                return kw, max(kw + dt.timedelta(days=4), *inside)
         return monday(dates[0]), monday(dates[0]) + dt.timedelta(days=4)
-    m = KW_RE.search(text)
-    if m:
-        week = int(m.group(1))
-        years = [int(y) for y in re.findall(r"\b(20\d{2})\b", text)] or [ref.year]
-        candidates = []
-        for y in {*years, ref.year - 1, ref.year, ref.year + 1}:
-            try:
-                candidates.append(dt.date.fromisocalendar(y, week, 1))
-            except ValueError:
-                pass
-        if candidates:
-            mon = min(candidates, key=lambda d: abs((d - ref).days))
-            return mon, mon + dt.timedelta(days=4)
+    if kw:
+        return kw, kw + dt.timedelta(days=4)
     return None
+
+
+def _kw_monday(text: str, ref: dt.date) -> dt.date | None:
+    """Monday of the calendar week ("KW 45") named in the text, in the year closest to `ref`."""
+    m = KW_RE.search(text)
+    if not m:
+        return None
+    week = int(m.group(1))
+    years = [int(y) for y in re.findall(r"\b(20\d{2})\b", text)] or [ref.year]
+    candidates = []
+    for y in {*years, ref.year - 1, ref.year, ref.year + 1}:
+        try:
+            candidates.append(dt.date.fromisocalendar(y, week, 1))
+        except ValueError:
+            pass
+    return min(candidates, key=lambda d: abs((d - ref).days)) if candidates else None
 
 
 def parse_price(text: str, pattern: str | None = None) -> int | None:

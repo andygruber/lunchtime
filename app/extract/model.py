@@ -58,6 +58,7 @@ class Extraction:
     weekly_items: list[Item] = field(default_factory=list)  # valid on every day of the week
     notes: list[str] = field(default_factory=list)  # shown on the card, e.g. prices
     warnings: list[str] = field(default_factory=list)
+    undated: bool = False  # no date in the document: valid while it is online (rule option `undated`)
 
     def day(self, date: dt.date) -> DayMenu:
         if date not in self.days:
@@ -79,6 +80,7 @@ class Extraction:
             "weekly_items": [i.to_dict() for i in self.weekly_items],
             "notes": self.notes,
             "warnings": self.warnings,
+            **({"undated": True} if self.undated else {}),
         }
 
     @classmethod
@@ -89,6 +91,7 @@ class Extraction:
             weekly_items=[Item.from_dict(i) for i in d.get("weekly_items") or []],
             notes=list(d.get("notes") or []),
             warnings=list(d.get("warnings") or []),
+            undated=bool(d.get("undated")),
         )
         for day in d.get("days") or []:
             date = dt.date.fromisoformat(day["date"])

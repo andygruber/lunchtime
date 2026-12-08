@@ -84,7 +84,7 @@ def parse_sections(doc: PdfDoc, rule: SectionsRule, ctx: Context) -> Extraction:
         raise ExtractionError("no day headings found")
 
     try:
-        week = resolve_week(doc.text, rule, ctx)
+        week = resolve_week(doc.text, rule, ctx, ex)
     except ExtractionError:
         dated = sorted(k for k in days if isinstance(k, dt.date))
         if not dated:
@@ -131,11 +131,18 @@ def _heading(text: str, rule: SectionsRule, rx: re.Pattern | None, ctx: Context)
         rest = text[m.end():].strip(" ,:-–")
         if is_date_only(rest, ctx.fetch_date):
             rest = ""
+
+        def weekday(mode: str):
+            return match_weekday(part, mode) or next(
+                (match_weekday(t, mode) for t in part.split() if match_weekday(t, mode)), None
+            )
+
         if dates:
-            return dates[0], rest
-        wd = match_weekday(part, "both") or next(
-            (match_weekday(t, "both") for t in part.split() if match_weekday(t, "both")), None
-        )
+            full = weekday("full")  # short names ("so", "do") are ordinary words, they don't overrule a date
+            if not full or full[0] == dates[0].weekday():
+                return dates[0], rest
+            return full[0], rest  # weekday and date disagree: the date is the typo
+        wd = weekday("both")
         return (wd[0], rest) if wd else None
     parsed = parse_heading(text, rule.weekdays, ctx.fetch_date)
     if parsed is None:
@@ -145,6 +152,8 @@ def _heading(text: str, rule: SectionsRule, rx: re.Pattern | None, ctx: Context)
         return None  # a bare date line is not a heading
     if rest and not rule.day_heading_inline:
         return None  # "Montag bis Freitag 11–14 Uhr" is not a heading
+    if date and date.weekday() != weekday:
+        date = None  # "Freitag, 11.11." in the week of 07.12.: the date is a typo, the weekday is right
     return (date if date else weekday), rest
 
 
