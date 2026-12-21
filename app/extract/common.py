@@ -85,8 +85,8 @@ def build_item(
                 desc_rest.append(text)
         desc = " ".join(join_lines(desc_rest)) or None
     parts = join_lines(rest)
-    if not parts:
-        return None
+    if not any(c.isalpha() for part in parts for c in part):
+        return None  # e.g. a lone "." left in an otherwise empty cell
     name = "\n".join(parts)
     return Item(
         name=name,

@@ -51,10 +51,24 @@ def test_ghk_links_match_expected_locations(store):
         ("pinkafeld-mensa", "weekly"): 2,
         ("pinkafeld-mensa", "buffet"): 1,
         ("pinkafeld-gaestehaus", "weekly"): 2,
+        ("podersdorf", "kids"): 0,
         ("podersdorf", "normalkost"): 2,
         ("podersdorf", "vegan"): 2,
         ("stegersbach", "weekly"): 2,
     }
+
+
+def test_ghk_links_kw52(store):
+    """New labels: "Menü_Hotelkultura_KW 52", "Podersdorf Menüplan Kids KW 52"; no Eisenstadt Mensa plan online."""
+    html = (FIX / "html" / "ghk-burgenland-kw52.html").read_text(encoding="utf-8")
+    matched = match_source(extract_links(html, store.sources["ghk-burgenland"].index_url),
+                           store.sources["ghk-burgenland"])
+    labels = {k: [link.label for link in v] for k, v in matched.items()}
+    assert labels[("hotel-kultura", "weekly")] == [
+        "Menü_Hotelkultura_KW 52", "Menüplan Hotel kultura KW49", "Menüplan_Hotelkultura_KW 51"]
+    assert labels[("podersdorf", "kids")] == ["Podersdorf Menüplan Kids KW 52"]  # not "Teens", the same menu
+    assert labels[("podersdorf", "normalkost")] == labels[("podersdorf", "vegan")] == []  # optional by now
+    assert labels[("eisenstadt-mensa", "weekly")] == []
 
 
 def test_timeout_links_deduplicated(store):
@@ -192,6 +206,15 @@ def test_podersdorf(store):
     vegan = run(store, "ghk-burgenland/podersdorf", "vegan",
                 "ghk_Speiseplan_Schule_Kindergarten_-_Allergie-Vegan_KW43.pdf")
     assert "vegan" in vegan.days[dt.date(2026, 10, 20)].items[2].tags
+
+
+def test_christmas_greeting_is_closed(store):
+    """24./25.12.: "Frohe Weihnachten" in every cell (and a stray "." as dessert) is a closed day, not dishes."""
+    ex = run(store, "ghk-burgenland/podersdorf", "kids", "ghk_Podersdorf_Teens_KW52.pdf")
+    assert ex.days[dt.date(2026, 12, 24)].closed == "Frohe Weihnachten"
+    assert ex.days[dt.date(2026, 12, 25)].closed == "Frohe Weihnachten"
+    assert not ex.days[dt.date(2026, 12, 25)].items
+    assert [i.category for i in ex.days[dt.date(2026, 12, 23)].items] == ["Menü 1", "Menü 2", "Dessert"]
 
 
 def test_franks(store):

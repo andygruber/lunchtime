@@ -15,6 +15,7 @@ DEFAULT_IGNORE = [
     r"(?i)guten appetit",
     r"(?i)^allergen",
     r"(?i)codex",
+    r"(?i)^wir\s+wünschen\W*$",  # the first half of a wrapped greeting ("Wir wünschen / Frohe Weihnachten!")
 ]
 DEFAULT_END_MARKERS = r"(?i)änderungen vorbehalten|allergeninformation|guten appetit|die ganze woche"
 DEFAULT_CLOSED = (
@@ -23,7 +24,9 @@ DEFAULT_CLOSED = (
     # ("Maria Empfängnis – wählen Sie aus unserer Speisekarte") the restaurant may well be open
     r"|^\W*(?:neujahr|heilige\s+drei\s+könige|ostermontag|staatsfeiertag|christi\s+himmelfahrt|pfingstmontag"
     r"|fronleichnam|mari[äa]\s+himmelfahrt|nationalfeiertag|allerheiligen|mari[äa]\s+empfängnis"
-    r"|christtag|stefanitag)\W*$"
+    r"|heilig(?:er)?\s+abend|christtag|stefanitag|silvester)\W*$"
+    # a holiday greeting instead of the dishes ("Frohe Weihnachten" in every cell of 24./25.12.)
+    r"|^\W*(?:frohe|fröhliche|schöne|gesegnete)\s+(?:weihnachten|ostern|feiertage)\W*$"
 )
 DEFAULT_SPECIAL = r"(?i)(?<!vom )\bbuffet\b"
 # a notice instead of the menu ("Weihnachtspause 21.12. – 3.1."); the date range is taken from the text

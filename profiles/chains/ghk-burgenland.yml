@@ -41,7 +41,7 @@ locations:
     phone: +43 5 7704 500
     documents:
       - id: weekly
-        match: {label: '^Hotel Kultura'}
+        match: {label: '(?i)hotel\W*kultura'}  # "Hotel Kultura Speiseplan KW45", "Menü_Hotelkultura_KW 52"
         rule: ghk-grid
   - id: franks
     name: Franks im KUZ
@@ -103,12 +103,20 @@ locations:
     geo: {lat: 47.857087, lon: 16.834143}  # approximate: town centre
     phone: +43 5 7704 242
     documents:
+      # since KW52 the central combit plan (as in Oberwart), published as "Kids" and "Teens"; both are
+      # practically the same menu, so only "Kids" is shown
+      - id: kids
+        match: {label: 'Podersdorf.*Kids'}
+        rule: ghk-combit
+      # the kitchen's own layout, used until KW51
       - id: normalkost
         match: {label: 'Podersdorf.*Normalkost'}
         rule: ghk-podersdorf
+        optional: true
       - id: vegan
         match: {label: 'Podersdorf.*Vegan'}
         rule: ghk-podersdorf
+        optional: true
   - id: stegersbach
     name: Schulküche Stegersbach
     city: Stegersbach
