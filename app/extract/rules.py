@@ -26,6 +26,11 @@ DEFAULT_CLOSED = (
     r"|christtag|stefanitag)\W*$"
 )
 DEFAULT_SPECIAL = r"(?i)(?<!vom )\bbuffet\b"
+# a notice instead of the menu ("Weihnachtspause 21.12. – 3.1."); the date range is taken from the text
+DEFAULT_CLOSURE_NOTICE = (
+    r"(?i)\b(?:weihnachts|winter|sommer|oster|semester)(?:pause|ferien|urlaub)\b|\bbetriebs(?:urlaub|ferien)\b"
+    r"|\burlaub\b|\bgeschlossen\b"
+)
 
 
 class _Base(BaseModel):
@@ -106,6 +111,12 @@ class CommonRule(_Base):
         "error",
         description="A document without any date (e.g. a 'Wochenkarte' picture): error, or fetch_week = valid from "
         "the day it was first seen through the week it was last seen online",
+    )
+    closure_notice: bool | str = Field(
+        False,
+        description="If the rule finds no menu: read the document as a closure notice ('Weihnachtspause 21.12. – "
+        "3.1.'). true = default keywords, or a regex for the reason; the weekdays of the first date range in the "
+        "text are marked closed. Not used if the text contains a price",
     )
     min_letters: int = Field(0, description="Drop lines with fewer letters (OCR debris); allergen codes are kept")
     weekend: bool = Field(True, description="Keep Saturday/Sunday entries")

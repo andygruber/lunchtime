@@ -222,6 +222,33 @@ def test_timeout(store):
     assert special.name == "Gebackene Hühnerleber" and special.price_cents == 1290
 
 
+def test_timeout_christmas_notice(store):
+    """Holidays: the Wochenkarte link holds a notice instead of the menu – its weekdays are shown as closed."""
+    rule = store.resolve_rule(store.document("timeout/main", "weekly").rule)
+    ctx = Context(fetch_date=dt.date(2026, 12, 20), label="Wochenkarte")
+    ex = run_rule(rule, (FIX / "pdfs" / "timeout_weihnachtspause.pdf").read_bytes(), ctx)  # "Weihnachtspause 21.12. – 3.1."
+    assert (ex.valid_from, ex.valid_to) == (dt.date(2026, 12, 21), dt.date(2027, 1, 3))
+    assert sorted(ex.days) == [dt.date(2026, 12, d) for d in (21, 22, 23, 24, 25, 28, 29, 30, 31)] + [dt.date(2027, 1, 1)]
+    assert {d.closed for d in ex.days.values()} == {"Weihnachtspause"}
+    assert ex.warnings == []
+
+
+@pytest.mark.parametrize("text, closed", [
+    ("Wir machen Betriebsurlaub vom 27.7. bis 7.8.2026", "Betriebsurlaub"),
+    ("Montag 21.12. Feiertag geschlossen\nDienstag 22.12. Schnitzel € 9,90", None),  # a menu: has a price
+    ("Weihnachtspause – ab 4. Jänner sind wir wieder da", None),  # no range
+    ("Frohe Weihnachten 21.12. – 3.1.", None),  # no closure keyword
+])
+def test_closure_notice_guards(text, closed):
+    from app.extract.common import closure_notice
+    from app.extract.rules import SectionsRule
+
+    ctx = Context(fetch_date=dt.date(2026, 7, 20))
+    ex = closure_notice(text, SectionsRule(type="sections", closure_notice=True), ctx)
+    assert (ex and {d.closed for d in ex.days.values()}) == ({closed} if closed else None)
+    assert closure_notice(text, SectionsRule(type="sections"), ctx) is None  # opt-in
+
+
 def test_missing_rule_raises(store):
     from app.extract.rules import GridRule
 

@@ -8,10 +8,11 @@ from dataclasses import dataclass
 from urllib.parse import unquote, urlparse
 
 from .model import Extraction, ExtractionError, Item, StaleDocument
-from .rules import CommonRule
+from .rules import DEFAULT_CLOSURE_NOTICE, CommonRule
 from .text import (
     dedupe,
     detect_tags,
+    find_dates,
     find_week,
     is_allergen_token,
     is_noise,
@@ -155,6 +156,35 @@ def fetch_week(ctx: Context) -> tuple[dt.date, dt.date]:
     return start, end + dt.timedelta(days=4 - end.weekday())
 
 
+MAX_CLOSURE_DAYS = 62
+
+
+def closure_notice(text: str, rule: CommonRule, ctx: Context) -> Extraction | None:
+    """A notice in place of the menu ('Weihnachtspause 21.12. – 3.1.'): the weekdays of the first date range in the
+    text are closed, the reason is the matched keyword. None if the text has no reason or no range, or if it has a
+    price (a menu the rule failed on, e.g. one that is only closed on the holiday)."""
+    if not rule.closure_notice or parse_price(text, rule.price) is not None:
+        return None
+    pattern = DEFAULT_CLOSURE_NOTICE if rule.closure_notice is True else rule.closure_notice
+    reason = re.search(pattern, text)
+    if not reason:
+        return None
+    dates = find_dates(text, ctx.fetch_date)
+    span = next(((a, b) for a, b in zip(dates, dates[1:]) if 0 < (b - a).days <= MAX_CLOSURE_DAYS), None)
+    if not span:
+        return None
+    label = re.sub(r"\s+", " ", reason.group(0)).strip()
+    label = label[:1].upper() + label[1:]
+    ex = Extraction(valid_from=span[0], valid_to=span[1])
+    for n in range((span[1] - span[0]).days + 1):
+        date = span[0] + dt.timedelta(days=n)
+        if date.weekday() < 5:
+            ex.day(date).closed = label
+    if not ex.days:
+        return None
+    return validate(ex, rule, ctx)
+
+
 def validate(ex: Extraction, rule: CommonRule, ctx: Context) -> Extraction:
     v = rule.validate_
     if not ex.valid_from:
@@ -172,7 +202,7 @@ def validate(ex: Extraction, rule: CommonRule, ctx: Context) -> Extraction:
         raise ExtractionError(
             f"only {len(good)} day(s) with ≥{v.min_items_per_day} item(s) found, {v.min_days} required"
         )
-    if v.min_weekly_items:
+    if v.min_weekly_items and not all(d.closed for d in ex.days.values()):
         weekly = len(ex.weekly_items) + len({i.name for d in ex.days.values() for i in d.items if i.weekly})
         if weekly < v.min_weekly_items:
             ex.warnings.append(f"{weekly} all-week dish(es) found, {v.min_weekly_items} expected – "
