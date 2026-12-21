@@ -120,3 +120,50 @@ def test_ghk_buffets_are_optional():
     for key in ["ghk-burgenland/eisenstadt-mensa", "ghk-burgenland/pinkafeld-mensa"]:
         assert store.document(key, "buffet").optional
         assert not store.document(key, "weekly").optional
+
+
+def test_undated_weekly_card_stays_valid_while_online(client, monkeypatch):
+    """A Wochenkarte without dates counts from the day it is first seen through the week it is last seen."""
+    store, importer = client.app.state.store, client.app.state.importer
+    store.sources["card"] = Source.model_validate({
+        "id": "card", "name": "Card", "index_url": "https://example.org/card",
+        "documents": [{"id": "weekly", "target": "page", "rule": {
+            "type": "sections", "undated": "fetch_week", "weekly_heading": "^Wochenkarte$",
+            "item_split": "end", "item_end": "€", "validate": {"min_days": 0}}}],
+    })
+
+    def page(*dishes: str) -> None:
+        body = "".join(f"<p>{d} € 18,20</p>" for d in dishes)
+        serve(monkeypatch, {"https://example.org/card": f"<html><body><h1>Wochenkarte</h1>{body}</body></html>".encode()})
+
+    def run_at(when: dt.datetime) -> str:
+        monkeypatch.setattr(db, "utcnow", lambda: when)
+        with db.session() as s:
+            return s.get(db.ImportRun, importer.run_source("card", "manual")).log
+
+    def dishes_on(day: str) -> list[str]:
+        with db.session() as s:
+            return [m.name for m in s.query(db.MenuItem).filter_by(location_key="card/main",
+                                                                  date=dt.date.fromisoformat(day))]
+
+    page("Schweinswangerl")
+    assert "2026-12-09–2026-12-11" in run_at(dt.datetime(2026, 12, 9, 9))   # first seen on a Wednesday
+    assert dishes_on("2026-12-08") == [] and dishes_on("2026-12-11") == ["Schweinswangerl"]
+    assert "unchanged" in run_at(dt.datetime(2026, 12, 10, 9))              # same week: nothing to do
+    assert "2026-12-09–2026-12-18" in run_at(dt.datetime(2026, 12, 12, 17))  # still online on Saturday
+    assert dishes_on("2026-12-16") == ["Schweinswangerl"]
+    assert "unchanged" in run_at(dt.datetime(2026, 12, 14, 9))
+
+    page("Lammrücken")                                                      # replaced on Tuesday
+    run_at(dt.datetime(2026, 12, 15, 9))
+    assert dishes_on("2026-12-14") == ["Schweinswangerl"]
+    assert dishes_on("2026-12-15") == dishes_on("2026-12-18") == ["Lammrücken"]
+
+
+def test_fetch_week_on_weekend_is_the_coming_week():
+    from app.extract.common import fetch_week
+
+    sun = dt.date(2026, 12, 13)
+    assert fetch_week(Context(fetch_date=sun)) == (dt.date(2026, 12, 14), dt.date(2026, 12, 18))
+    assert fetch_week(Context(fetch_date=dt.date(2026, 12, 8), last_seen=sun)) == (dt.date(2026, 12, 8),
+                                                                                  dt.date(2026, 12, 18))

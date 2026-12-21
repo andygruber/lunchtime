@@ -91,25 +91,59 @@ def load_pdf(source: bytes | str | Path) -> PdfDoc:
     pages = []
     with pdfplumber.open(fp) as pdf:
         for p in pdf.pages:
-            # rotated text (labels, stamps) only produces letter soup
+            sideways = [c for c in p.chars if not c.get("upright", True)]
+            if len(sideways) > 4 * (len(p.chars) - len(sideways)):
+                pages.append(_turned_page(p, sideways))
+                continue
+            # a few rotated words (labels, stamps) only produce letter soup
             upright = p.filter(lambda o: o.get("object_type") != "char" or o.get("upright", True))
             raw = upright.extract_words(extra_attrs=["fontname", "size"], keep_blank_chars=False, x_tolerance_ratio=0.15)
-            words = [
-                Word(w["text"], w["x0"], w["x1"], w["top"], w["bottom"], float(w["size"]), bool(_BOLD.search(w["fontname"])))
-                for w in raw
-                if w["text"].strip()
-            ]
-            pages.append(Page(float(p.width), float(p.height), words, _separators(p)))
+            edges = [(e["top"], e["x0"], e["x1"]) for e in p.edges if e.get("orientation") == "h"]
+            pages.append(Page(float(p.width), float(p.height), _words(raw), _separators(edges, float(p.width))))
     return PdfDoc(pages)
 
 
-def _separators(page) -> list[float]:
-    """Merge collinear horizontal edges (table borders, cell rects) and keep those spanning ≥35% of the page."""
+def _words(raw: list[dict]) -> list[Word]:
+    return [
+        Word(w["text"], w["x0"], w["x1"], w["top"], w["bottom"], float(w["size"]), bool(_BOLD.search(w["fontname"])))
+        for w in raw
+        if w["text"].strip()
+    ]
+
+
+def _turned_page(p, chars: list[dict]) -> Page:
+    """A page whose text runs sideways (a landscape table on a portrait page, GHK Eisenstadt Mensa KW50),
+    turned so the text is upright: same words, lines and separators as a landscape page would give."""
+    w, h = float(p.width), float(p.height)
+    up = sum(c["matrix"][1] > 0 for c in chars) * 2 >= len(chars)  # text runs bottom to top
+
+    def turn(x0: float, x1: float, top: float, bottom: float) -> tuple[float, float, float, float]:
+        """Box on the page → (x0, x1, top, bottom) on the upright page."""
+        return (h - bottom, h - top, x0, x1) if up else (top, bottom, w - x1, w - x0)
+
+    turned = []
+    for c in chars:
+        if (c["matrix"][1] > 0) != up:
+            continue  # the few lines running the other way
+        x0, x1, top, bottom = turn(c["x0"], c["x1"], c["top"], c["bottom"])
+        # pdfminer gives the glyph width as size of a rotated char; the box height is the font size
+        turned.append({**c, "x0": x0, "x1": x1, "top": top, "bottom": bottom, "doctop": top,
+                       "upright": True, "size": round(bottom - top, 2)})
+    raw = pdfplumber.utils.extract_words(turned, extra_attrs=["fontname", "size"], x_tolerance_ratio=0.15)
+    edges = []
+    for e in p.edges:
+        if e.get("orientation") == "v":  # vertical on the page = horizontal when upright
+            x0, x1, top, _ = turn(e["x0"], e["x1"], e["top"], e["bottom"])
+            edges.append((top, x0, x1))
+    return Page(h, w, _words(raw), _separators(edges, h))
+
+
+def _separators(edges: list[tuple[float, float, float]], width: float) -> list[float]:
+    """Merge collinear horizontal edges (top, x0, x1) – table borders, cell rects – and keep those spanning ≥35%
+    of the page width."""
     rows: dict[int, list[tuple[float, float]]] = {}
-    for e in page.edges:
-        if e.get("orientation") != "h":
-            continue
-        rows.setdefault(round(float(e["top"]) / 1.5), []).append((float(e["x0"]), float(e["x1"])))
+    for top, x0, x1 in edges:
+        rows.setdefault(round(float(top) / 1.5), []).append((float(x0), float(x1)))
     out = []
     for key, spans in rows.items():
         spans.sort()
@@ -123,7 +157,7 @@ def _separators(page) -> list[float]:
                 cur_b = max(cur_b, b)
         if cur_b is not None:
             covered += cur_b - cur_a
-        if covered >= 0.35 * float(page.width):
+        if covered >= 0.35 * width:
             out.append(key * 1.5)
     return sorted(out)
 

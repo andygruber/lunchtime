@@ -51,10 +51,24 @@ def test_ghk_links_match_expected_locations(store):
         ("pinkafeld-mensa", "weekly"): 2,
         ("pinkafeld-mensa", "buffet"): 1,
         ("pinkafeld-gaestehaus", "weekly"): 2,
+        ("podersdorf", "kids"): 0,
         ("podersdorf", "normalkost"): 2,
         ("podersdorf", "vegan"): 2,
         ("stegersbach", "weekly"): 2,
     }
+
+
+def test_ghk_links_kw52(store):
+    """New labels: "Menü_Hotelkultura_KW 52", "Podersdorf Menüplan Kids KW 52"; no Eisenstadt Mensa plan online."""
+    html = (FIX / "html" / "ghk-burgenland-kw52.html").read_text(encoding="utf-8")
+    matched = match_source(extract_links(html, store.sources["ghk-burgenland"].index_url),
+                           store.sources["ghk-burgenland"])
+    labels = {k: [link.label for link in v] for k, v in matched.items()}
+    assert labels[("hotel-kultura", "weekly")] == [
+        "Menü_Hotelkultura_KW 52", "Menüplan Hotel kultura KW49", "Menüplan_Hotelkultura_KW 51"]
+    assert labels[("podersdorf", "kids")] == ["Podersdorf Menüplan Kids KW 52"]  # not "Teens", the same menu
+    assert labels[("podersdorf", "normalkost")] == labels[("podersdorf", "vegan")] == []  # optional by now
+    assert labels[("eisenstadt-mensa", "weekly")] == []
 
 
 def test_timeout_links_deduplicated(store):
@@ -80,6 +94,34 @@ def test_eisenstadt_mensa_buffet_and_saturday(store):
     assert all(i.special for i in ex.days[dt.date(2026, 11, 4)].items)
     assert dt.date(2026, 11, 7) in ex.days
     assert "Lachscurry mit Wokgemüse und Duftreis" in names(ex, "2026-11-03")
+
+
+def test_eisenstadt_mensa_sideways_text(store):
+    # KW50 (holiday week): landscape table rotated onto a portrait page, header date "07.11.2026 bis 11.12.2026"
+    ex = run(store, "ghk-burgenland/eisenstadt-mensa", "weekly", "ghk_Menueplan_Mensa_KW50_quer.pdf")
+    assert (ex.valid_from, ex.valid_to) == (dt.date(2026, 12, 7), dt.date(2026, 12, 12))  # KW50 wins, Saturday
+    assert ex.days[dt.date(2026, 12, 8)].closed == "Feiertag"
+    assert names(ex, "2026-12-09") == [
+        "Klare Gemüsesuppe mit Kräuterfrittaten\nKrautfleckerl mit veganem Kräuterdip",
+        "Paprikahuhn mit Spätzle und Sauerrahm",
+        "Gebackene Hühnerschnitzel mit Reis",
+    ]
+    assert [i.category for i in ex.days[dt.date(2026, 12, 12)].items] == [
+        "Menü Vegetarisch", "Menü Traditionell", "Menü Wochenteller"]
+
+
+def test_kaiserallee_closed_monday_with_dinner(store):
+    # Monday's lunch cells say "Geschlossen", the (skipped) dinner cell "FREI": the day is closed
+    ex = run(store, "ghk-burgenland/eisenstadt-kaiserallee", "weekly", "ghk_Menueplan_Kaiserallee_KW50.pdf")
+    assert ex.days[dt.date(2026, 12, 7)].closed == "Geschlossen"
+    assert ex.days[dt.date(2026, 12, 8)].closed == "Feiertag"  # once, though soup and main line both say it
+    assert len(names(ex, "2026-12-09")) == 2
+
+
+def test_stoob_holiday_name(store):
+    ex = run(store, "ghk-burgenland/stoob", "weekly", "ghk_Menueplan_Stoob_KW50.pdf")
+    assert ex.days[dt.date(2026, 12, 8)].closed == "Mariä Empfängnis"
+    assert not ex.days[dt.date(2026, 12, 8)].items
 
 
 def test_stoob_stale_document_rejected(store):
@@ -166,12 +208,28 @@ def test_podersdorf(store):
     assert "vegan" in vegan.days[dt.date(2026, 10, 20)].items[2].tags
 
 
+def test_christmas_greeting_is_closed(store):
+    """24./25.12.: "Frohe Weihnachten" in every cell (and a stray "." as dessert) is a closed day, not dishes."""
+    ex = run(store, "ghk-burgenland/podersdorf", "kids", "ghk_Podersdorf_Teens_KW52.pdf")
+    assert ex.days[dt.date(2026, 12, 24)].closed == "Frohe Weihnachten"
+    assert ex.days[dt.date(2026, 12, 25)].closed == "Frohe Weihnachten"
+    assert not ex.days[dt.date(2026, 12, 25)].items
+    assert [i.category for i in ex.days[dt.date(2026, 12, 23)].items] == ["Menü 1", "Menü 2", "Dessert"]
+
+
 def test_franks(store):
     ex = run(store, "ghk-burgenland/franks", "weekly", "ghk_franks_kw45_02_06_nov.pdf")
     assert ex.valid_to == dt.date(2026, 11, 6)
     mon = ex.days[dt.date(2026, 11, 2)].items
     assert [(i.category, i.price_cents) for i in mon] == [("Suppe", None), ("Menü 1", 1290), ("Menü 2", 1190)]
     assert {i.name for i in ex.weekly_items} == {"Grüner Salat", "Gemischter Salat"}
+
+
+def test_franks_weekday_beats_wrong_date(store):
+    ex = run(store, "ghk-burgenland/franks", "weekly", "ghk_franks_kw50.pdf")  # "Freitag, 11.11." in KW50
+    assert (ex.valid_from, ex.valid_to) == (dt.date(2026, 12, 7), dt.date(2026, 12, 11))
+    assert ex.days[dt.date(2026, 12, 8)].closed == "Feiertag"
+    assert names(ex, "2026-12-11")[0] == "Kartoffel-Lauch Cremesuppe"
 
 
 def test_timeout(store):
@@ -185,6 +243,33 @@ def test_timeout(store):
     assert len(ex.days[dt.date(2026, 11, 6)].items) == 4
     (special,) = ex.weekly_items
     assert special.name == "Gebackene Hühnerleber" and special.price_cents == 1290
+
+
+def test_timeout_christmas_notice(store):
+    """Holidays: the Wochenkarte link holds a notice instead of the menu – its weekdays are shown as closed."""
+    rule = store.resolve_rule(store.document("timeout/main", "weekly").rule)
+    ctx = Context(fetch_date=dt.date(2026, 12, 20), label="Wochenkarte")
+    ex = run_rule(rule, (FIX / "pdfs" / "timeout_weihnachtspause.pdf").read_bytes(), ctx)  # "Weihnachtspause 21.12. – 3.1."
+    assert (ex.valid_from, ex.valid_to) == (dt.date(2026, 12, 21), dt.date(2027, 1, 3))
+    assert sorted(ex.days) == [dt.date(2026, 12, d) for d in (21, 22, 23, 24, 25, 28, 29, 30, 31)] + [dt.date(2027, 1, 1)]
+    assert {d.closed for d in ex.days.values()} == {"Weihnachtspause"}
+    assert ex.warnings == []
+
+
+@pytest.mark.parametrize("text, closed", [
+    ("Wir machen Betriebsurlaub vom 27.7. bis 7.8.2026", "Betriebsurlaub"),
+    ("Montag 21.12. Feiertag geschlossen\nDienstag 22.12. Schnitzel € 9,90", None),  # a menu: has a price
+    ("Weihnachtspause – ab 4. Jänner sind wir wieder da", None),  # no range
+    ("Frohe Weihnachten 21.12. – 3.1.", None),  # no closure keyword
+])
+def test_closure_notice_guards(text, closed):
+    from app.extract.common import closure_notice
+    from app.extract.rules import SectionsRule
+
+    ctx = Context(fetch_date=dt.date(2026, 7, 20))
+    ex = closure_notice(text, SectionsRule(type="sections", closure_notice=True), ctx)
+    assert (ex and {d.closed for d in ex.days.values()}) == ({closed} if closed else None)
+    assert closure_notice(text, SectionsRule(type="sections"), ctx) is None  # opt-in
 
 
 def test_missing_rule_raises(store):

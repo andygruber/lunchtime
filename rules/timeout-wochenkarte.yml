@@ -9,3 +9,5 @@ ignore:
 weekly_heading: '^(?P<category>Spezialität der Woche)$'
 validate:
   min_weekly_items: 1
+# holidays: the Wochenkarte link then holds a notice ("Weihnachtspause 21.12. – 3.1.") instead of the menu
+closure_notice: true

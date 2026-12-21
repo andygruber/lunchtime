@@ -15,9 +15,26 @@ hours:
 links:
   - {title: Speisekarte, url: 'https://www.gasthaus-kiss.at/speisekarte-1/'}
 documents:
+  # the daily menu is always the picture in the same Jimdo module (only the picture is replaced every day);
+  # other pictures (Wochenkarte, Speisekarte, notices) come and go around it
   - id: daily
-    target: image              # today's menu is the first picture on the page
-    selector: '#content_area'
-    index: 0
+    target: image
+    selector: '#cc-m-16910749324'
     url_rewrite: {pattern: 'transf/dimension=[^/]+/', replace: 'transf/none/'}  # original resolution for OCR
     rule: kiss-tagesmenue
+  # closure notices are put above the daily menu ("Wir haben Montag den 7.Dezember 2026 GESCHLOSSEN")
+  - id: notice
+    target: image
+    selector: '#content_area .j-imageSubtitle:has(~ #cc-m-16910749324)'
+    url_rewrite: {pattern: 'transf/dimension=[^/]+/', replace: 'transf/none/'}
+    rule: kiss-tagesmenue
+    optional: true
+  # the Wochenkarte (no date, dishes for the whole week) is put between the daily menu and the permanent
+  # Speisekarte pictures (from module #cc-m-16240755924 on)
+  - id: wochenkarte
+    target: image
+    selector: '#cc-m-16910749324 ~ .j-imageSubtitle:has(~ #cc-m-16240755924)'
+    url_rewrite: {pattern: 'transf/dimension=[^/]+/', replace: 'transf/none/'}
+    ocr: {threshold: 150}       # the default loses the underlined heading
+    rule: kiss-wochenkarte
+    optional: true
