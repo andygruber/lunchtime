@@ -9,7 +9,7 @@ from typing import Any, Callable
 
 from pydantic import ValidationError
 
-from .common import Context, apply_category_prices
+from .common import Context, apply_category_prices, closure_notice
 from .grid import parse_grid
 from .html import render_html
 from .model import Extraction, ExtractionError, Item, StaleDocument
@@ -84,7 +84,14 @@ def run_rule(rule: Rule | str, doc: bytes | PdfDoc, ctx: Context) -> Extraction:
         doc = load_document(doc)
     if isinstance(rule, str):
         return load_plugin(rule)(doc, ctx)
-    ex = _run_weeks(rule, doc, ctx) if rule.week_split else _parse(rule, doc, ctx)
+    try:
+        ex = _run_weeks(rule, doc, ctx) if rule.week_split else _parse(rule, doc, ctx)
+    except StaleDocument:
+        raise
+    except ExtractionError:
+        if notice := closure_notice(doc.text, rule, ctx):
+            return notice
+        raise
     postprocess(ex, doc.text, rule)
     return ex
 

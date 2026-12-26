@@ -127,6 +127,15 @@ class Importer:
                 run.log = "\n".join(lines)
             return run_id
 
+    def _still_online_after_range(self, doc: db.Document) -> bool:
+        """An undated document (e.g. a Wochenkarte picture) that is still online after the week it was valid for:
+        process it again so it also covers this week."""
+        if doc.status != "ok" or not doc.valid_to or not doc.extraction_json:
+            return False
+        if not json.loads(doc.extraction_json).get("undated"):
+            return False
+        return self.context(doc).last_seen > doc.valid_to  # valid_to is a Friday: from that Saturday on
+
     def recently_blocked(self, source_id: str) -> bool:
         with db.session() as s:
             last = s.scalars(select(db.ImportRun).where(db.ImportRun.source_id == source_id)
@@ -236,7 +245,7 @@ class Importer:
             )).first()
             if doc is not None:
                 doc.last_seen, doc.url, doc.label = now, link.url, link.label
-                if not force:
+                if not force and not self._still_online_after_range(doc):
                     return f"unchanged ({doc.status})"
             else:
                 path = self.file_path(sha, media)
@@ -267,7 +276,8 @@ class Importer:
 
     def context(self, doc: db.Document) -> Context:
         fetched = doc.first_seen.replace(tzinfo=dt.UTC).astimezone(self.tz).date()
-        return Context(fetch_date=fetched, label=doc.label, url=doc.url)
+        seen = doc.last_seen.replace(tzinfo=dt.UTC).astimezone(self.tz).date()
+        return Context(fetch_date=fetched, label=doc.label, url=doc.url, last_seen=seen)
 
     def process_document(self, document_id: int, mode: str = "auto") -> str:
         """mode: auto (rule, then LLM fallback) | rule (no LLM) | llm (skip the rule)."""

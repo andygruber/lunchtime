@@ -1,9 +1,13 @@
 # Gasthaus Kiss: one image per day ("Gasthaus KISS, 2.November 2026"), category headings in capitals,
 # each dish ends with its "A/C/G/L € 12,90" line.
+# Closure notices have no such heading ("Wir haben Montag den 7.Dezember 2026 / GESCHLOSSEN / ab Mittwoch
+# den 9.Dezember 2026 sind wir für Sie wie gewohnt wieder da"): a line with a weekday and a full date is a
+# day heading too, and reading stops at the reopening date.
 id: kiss-tagesmenue
 type: sections
-day_heading: '(?i)gasthaus\s+kiss'
-category_heading: '^(?:MEN[UÜ]|[A-ZÄÖÜ ]{6,}|Dessert)$'
+day_heading: '(?i)gasthaus\s+kiss|\b(?:montag|dienstag|mittwoch|donnerstag|freitag|samstag|sonntag)\b.*\d{4}'
+end_marker: '(?i)^ab\s+(?:montag|dienstag|mittwoch|donnerstag|freitag|samstag|sonntag)\b|\bwieder\s+(?:für\s+sie\s+)?da\b'
+category_heading: '^(?!(?:GESCHLOSSEN|RUHETAG|BETRIEBSURLAUB)\b)(?:MEN[UÜ]|[A-ZÄÖÜ ]{6,}|Dessert|Vegetarisch)$'
 item_split: end
 item_end: '€\s*\d'
 min_letters: 3

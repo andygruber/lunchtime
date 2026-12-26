@@ -114,6 +114,22 @@ def test_image_candidates_with_rewrite(store):
     assert img.label.startswith("Wochenmenü 26. - 30. Oktober 2026")  # page title as label (week fallback)
 
 
+def test_kiss_notice_above_daily_menu(store):
+    url = store.sources["gasthaus-kiss"].index_url
+
+    def picked(fixture: str, doc_id: str) -> list[str]:
+        html = (FIX / "html" / fixture).read_text(encoding="utf-8")
+        return [l.url for l in Importer._candidates(html, url, store.document("gasthaus-kiss/main", doc_id))]
+
+    # 08.12.2026: a closure notice was put above the daily menu, the Wochenkarte below it
+    (daily,) = picked("kiss-menue-geschlossen.html", "daily")
+    (notice,) = picked("kiss-menue-geschlossen.html", "notice")
+    assert "i9ee5cf005edc92f4" in daily and "ie5c06a373ad815db" in notice
+    assert picked("kiss-menue.html", "notice") == []  # usually there is none
+    (card,) = picked("kiss-menue-geschlossen.html", "wochenkarte")  # not the permanent Speisekarte below it
+    assert "i48b23a2f90c61690" in card and "/transf/none/" in card
+
+
 def test_static_link_on_other_page(store):
     html = (FIX / "html/diealm-food-drink.html").read_text(encoding="utf-8")
     spec = store.document("diealm/main", "speisekarte")
@@ -140,6 +156,37 @@ def test_kiss_daily_image(store):
     assert [i.category.replace("Ü", "U") for i in items] == ["MENU", "VEGETARISCHER TELLER", "DIE WIRTIN EMPFIEHLT",
                                                               "DIE WIRTIN EMPFIEHLT", "Dessert"]  # OCR: MENU/MENÜ
     assert [i.price_cents for i in items] == [1290, 1390, 1890, 1720, 590]
+
+
+@needs_ocr
+def test_kiss_daily_image_mixed_case_heading(store):
+    ex = run(store, "gasthaus-kiss/main", "daily", "images/kiss_tagesmenue_0912.png", "image/png")
+    items = day(ex, "2026-12-09")
+    assert [i.category for i in items] == ["MENÜ", "Vegetarisch", "DIE WIRTIN EMPFIEHLT", "DIE WIRTIN EMPFIEHLT",
+                                           "Dessert"]
+    assert [i.price_cents for i in items] == [1290, 1290, 1890, 1970, 790]
+
+
+@needs_ocr
+def test_kiss_wochenkarte_without_dates(store):
+    spec = store.document("gasthaus-kiss/main", "wochenkarte")
+    doc = load_document((FIX / "images/kiss_wochenkarte.png").read_bytes(), "image/png", None, spec.ocr.model_dump())
+    ctx = Context(fetch_date=dt.date(2026, 12, 8), url="images/kiss_wochenkarte.png")
+    ex = run_rule(store.resolve_rule(spec.rule), doc, ctx)
+    assert ex.undated and (ex.valid_from, ex.valid_to) == (dt.date(2026, 12, 8), dt.date(2026, 12, 11))
+    assert not ex.days
+    assert [i.price_cents for i in ex.weekly_items] == [1190, 640, 1820, 1620, 1720, 2790, 790]
+    assert ex.weekly_items[1].name.endswith("cremesuppe mit Steinpilzen")
+    assert ex.weekly_items[1].allergens == ["A", "G", "L"]  # "A/G/L £€6,40"
+
+
+@needs_ocr
+def test_kiss_closure_notice(store):
+    # "Wir haben Montag den 7.Dezember 2026 / GESCHLOSSEN / ab Mittwoch den 9.Dezember 2026 … wieder da"
+    ex = run(store, "gasthaus-kiss/main", "notice", "images/kiss_geschlossen.png", "image/png")
+    assert list(ex.days) == [dt.date(2026, 12, 7)]
+    assert ex.days[dt.date(2026, 12, 7)].closed == "GESCHLOSSEN"
+    assert not ex.days[dt.date(2026, 12, 7)].items
 
 
 @needs_ocr

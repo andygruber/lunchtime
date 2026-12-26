@@ -8,10 +8,11 @@ from dataclasses import dataclass
 from urllib.parse import unquote, urlparse
 
 from .model import Extraction, ExtractionError, Item, StaleDocument
-from .rules import CommonRule
+from .rules import DEFAULT_CLOSURE_NOTICE, CommonRule
 from .text import (
     dedupe,
     detect_tags,
+    find_dates,
     find_week,
     is_allergen_token,
     is_noise,
@@ -28,6 +29,7 @@ class Context:
     fetch_date: dt.date
     label: str | None = None  # link text on the index page
     url: str | None = None
+    last_seen: dt.date | None = None  # last import that still found the document online (default: fetch_date)
 
 
 def clean_lines(texts: list[str], rule: CommonRule) -> list[str]:
@@ -83,8 +85,8 @@ def build_item(
                 desc_rest.append(text)
         desc = " ".join(join_lines(desc_rest)) or None
     parts = join_lines(rest)
-    if not parts:
-        return None
+    if not any(c.isalpha() for part in parts for c in part):
+        return None  # e.g. a lone "." left in an otherwise empty cell
     name = "\n".join(parts)
     return Item(
         name=name,
@@ -124,22 +126,71 @@ def weekly_items(text: str, rule: CommonRule) -> list[Item]:
     return items
 
 
-def resolve_week(doc_text: str, rule: CommonRule, ctx: Context) -> tuple[dt.date, dt.date]:
-    """Dates come from the PDF content; link label and file name are only fallbacks."""
+def resolve_week(doc_text: str, rule: CommonRule, ctx: Context,
+                 ex: Extraction | None = None) -> tuple[dt.date, dt.date]:
+    """Dates come from the PDF content; link label and file name are only fallbacks. With `undated: fetch_week`
+    a document without any date is valid while it is online (`ex` is marked as undated)."""
     week = find_week(doc_text, ctx.fetch_date, rule.date_range)
     if not week and ctx.label:
         week = find_week(ctx.label, ctx.fetch_date)
     if not week and ctx.url:
         week = find_week(unquote(urlparse(ctx.url).path.rsplit("/", 1)[-1]), ctx.fetch_date)
+    if not week and rule.undated == "fetch_week":
+        if ex is not None:
+            ex.undated = True
+        return fetch_week(ctx)
     if not week:
         raise ExtractionError("no date range found in document, link label or file name")
     return week
+
+
+def fetch_week(ctx: Context) -> tuple[dt.date, dt.date]:
+    """From the day an undated document was first seen to the Friday of the week it was last seen; on a weekend
+    it counts for the coming week (a new weekly card is usually put online on Saturday or Sunday)."""
+
+    def workday(d: dt.date) -> dt.date:
+        return d + dt.timedelta(days=7 - d.weekday()) if d.weekday() >= 5 else d
+
+    start = workday(ctx.fetch_date)
+    end = workday(max(ctx.last_seen or ctx.fetch_date, ctx.fetch_date))
+    return start, end + dt.timedelta(days=4 - end.weekday())
+
+
+MAX_CLOSURE_DAYS = 62
+
+
+def closure_notice(text: str, rule: CommonRule, ctx: Context) -> Extraction | None:
+    """A notice in place of the menu ('Weihnachtspause 21.12. – 3.1.'): the weekdays of the first date range in the
+    text are closed, the reason is the matched keyword. None if the text has no reason or no range, or if it has a
+    price (a menu the rule failed on, e.g. one that is only closed on the holiday)."""
+    if not rule.closure_notice or parse_price(text, rule.price) is not None:
+        return None
+    pattern = DEFAULT_CLOSURE_NOTICE if rule.closure_notice is True else rule.closure_notice
+    reason = re.search(pattern, text)
+    if not reason:
+        return None
+    dates = find_dates(text, ctx.fetch_date)
+    span = next(((a, b) for a, b in zip(dates, dates[1:]) if 0 < (b - a).days <= MAX_CLOSURE_DAYS), None)
+    if not span:
+        return None
+    label = re.sub(r"\s+", " ", reason.group(0)).strip()
+    label = label[:1].upper() + label[1:]
+    ex = Extraction(valid_from=span[0], valid_to=span[1])
+    for n in range((span[1] - span[0]).days + 1):
+        date = span[0] + dt.timedelta(days=n)
+        if date.weekday() < 5:
+            ex.day(date).closed = label
+    if not ex.days:
+        return None
+    return validate(ex, rule, ctx)
 
 
 def validate(ex: Extraction, rule: CommonRule, ctx: Context) -> Extraction:
     v = rule.validate_
     if not ex.valid_from:
         raise ExtractionError("no date range")
+    if not ex.days and not ex.weekly_items:
+        raise ExtractionError("no dishes found")
     distance = abs((ex.valid_from - ctx.fetch_date).days)
     if distance > v.max_days_from_fetch:
         raise StaleDocument(
@@ -151,7 +202,7 @@ def validate(ex: Extraction, rule: CommonRule, ctx: Context) -> Extraction:
         raise ExtractionError(
             f"only {len(good)} day(s) with ≥{v.min_items_per_day} item(s) found, {v.min_days} required"
         )
-    if v.min_weekly_items:
+    if v.min_weekly_items and not all(d.closed for d in ex.days.values()):
         weekly = len(ex.weekly_items) + len({i.name for d in ex.days.values() for i in d.items if i.weekly})
         if weekly < v.min_weekly_items:
             ex.warnings.append(f"{weekly} all-week dish(es) found, {v.min_weekly_items} expected – "

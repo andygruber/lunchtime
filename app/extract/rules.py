@@ -15,10 +15,25 @@ DEFAULT_IGNORE = [
     r"(?i)guten appetit",
     r"(?i)^allergen",
     r"(?i)codex",
+    r"(?i)^wir\s+wünschen\W*$",  # the first half of a wrapped greeting ("Wir wünschen / Frohe Weihnachten!")
 ]
 DEFAULT_END_MARKERS = r"(?i)änderungen vorbehalten|allergeninformation|guten appetit|die ganze woche"
-DEFAULT_CLOSED = r"(?i)\b(ruhetag|schulfrei|geschlossen|feiertag|betriebsurlaub|closed)\b"
+DEFAULT_CLOSED = (
+    r"(?i)\b(ruhetag|schulfrei|geschlossen|feiertag|betriebsurlaub|closed)\b"
+    # an Austrian public holiday as the only text of a cell/day ("Mariä Empfängnis"); within a sentence
+    # ("Maria Empfängnis – wählen Sie aus unserer Speisekarte") the restaurant may well be open
+    r"|^\W*(?:neujahr|heilige\s+drei\s+könige|ostermontag|staatsfeiertag|christi\s+himmelfahrt|pfingstmontag"
+    r"|fronleichnam|mari[äa]\s+himmelfahrt|nationalfeiertag|allerheiligen|mari[äa]\s+empfängnis"
+    r"|heilig(?:er)?\s+abend|christtag|stefanitag|silvester)\W*$"
+    # a holiday greeting instead of the dishes ("Frohe Weihnachten" in every cell of 24./25.12.)
+    r"|^\W*(?:frohe|fröhliche|schöne|gesegnete)\s+(?:weihnachten|ostern|feiertage)\W*$"
+)
 DEFAULT_SPECIAL = r"(?i)(?<!vom )\bbuffet\b"
+# a notice instead of the menu ("Weihnachtspause 21.12. – 3.1."); the date range is taken from the text
+DEFAULT_CLOSURE_NOTICE = (
+    r"(?i)\b(?:weihnachts|winter|sommer|oster|semester)(?:pause|ferien|urlaub)\b|\bbetriebs(?:urlaub|ferien)\b"
+    r"|\burlaub\b|\bgeschlossen\b"
+)
 
 
 class _Base(BaseModel):
@@ -94,6 +109,17 @@ class CommonRule(_Base):
     tags: list[TagMarker] = Field(default_factory=list)
     week_split: str | None = Field(
         None, description="Regex for a line starting a new week, for pages listing several weeks"
+    )
+    undated: Literal["error", "fetch_week"] = Field(
+        "error",
+        description="A document without any date (e.g. a 'Wochenkarte' picture): error, or fetch_week = valid from "
+        "the day it was first seen through the week it was last seen online",
+    )
+    closure_notice: bool | str = Field(
+        False,
+        description="If the rule finds no menu: read the document as a closure notice ('Weihnachtspause 21.12. – "
+        "3.1.'). true = default keywords, or a regex for the reason; the weekdays of the first date range in the "
+        "text are marked closed. Not used if the text contains a price",
     )
     min_letters: int = Field(0, description="Drop lines with fewer letters (OCR debris); allergen codes are kept")
     weekend: bool = Field(True, description="Keep Saturday/Sunday entries")
